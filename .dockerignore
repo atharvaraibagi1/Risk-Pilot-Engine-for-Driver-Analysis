@@ -1,0 +1,12 @@
+**
+!Dockerfile
+!pyproject.toml
+!uv.lock
+!backend/
+!backend/**
+!data_engineering/
+!data_engineering/**
+!alembic.ini
+!migrations/
+!migrations/**
+**/__pycache__/

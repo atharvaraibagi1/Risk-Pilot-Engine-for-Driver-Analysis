@@ -1,0 +1,65 @@
+name: risk-pilot
+
+services:
+  postgres:
+    image: postgres:18
+    environment:
+      POSTGRES_DB: risk_pilot
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-risk_pilot_dev}
+    volumes:
+      - postgres-data:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U postgres -d risk_pilot"]
+      interval: 2s
+      timeout: 3s
+      retries: 25
+
+  bootstrap:
+    image: risk-pilot-api:local
+    build: .
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      RISK_PILOT_DATABASE_URL: postgresql://postgres:${POSTGRES_PASSWORD:-risk_pilot_dev}@postgres:5432/risk_pilot
+      RISK_PILOT_APP_DB_PASSWORD: ${RISK_PILOT_APP_DB_PASSWORD:-risk_pilot_local}
+    command: ["sh", "-ec", "/app/.venv/bin/alembic upgrade head && /app/.venv/bin/python -m data_engineering.synthetic.load_usd_bonds && /app/.venv/bin/python -m data_engineering.provision_runtime"]
+
+  api:
+    image: risk-pilot-api:local
+    pull_policy: never
+    depends_on:
+      bootstrap:
+        condition: service_completed_successfully
+    environment:
+      RISK_PILOT_DATABASE_URL: postgresql://risk_pilot_app:${RISK_PILOT_APP_DB_PASSWORD:-risk_pilot_local}@postgres:5432/risk_pilot
+      RISK_PILOT_API_TOKEN: ${RISK_PILOT_API_TOKEN:-}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      RISK_PILOT_OPENAI_MODEL: ${RISK_PILOT_OPENAI_MODEL:-}
+      RISK_PILOT_VAR_LIMIT_USD: ${RISK_PILOT_VAR_LIMIT_USD:-25000}
+    ports:
+      - "127.0.0.1:${RISK_PILOT_API_PORT:-8000}:8000"
+    healthcheck:
+      test: ["CMD", "/app/.venv/bin/python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=2).close()"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  web:
+    build: ./frontend
+    depends_on:
+      api:
+        condition: service_healthy
+    environment:
+      RISK_PILOT_API_URL: http://api:8000
+      RISK_PILOT_API_TOKEN: ${RISK_PILOT_API_TOKEN:-}
+    ports:
+      - "127.0.0.1:${RISK_PILOT_WEB_PORT:-3000}:3000"
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/api/risk').then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))"]
+      interval: 5s
+      timeout: 4s
+      retries: 10
+
+volumes:
+  postgres-data:
